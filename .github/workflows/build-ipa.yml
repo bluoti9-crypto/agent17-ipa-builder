@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       game_zip_url:
-        description: 'Agent17 PC版 zip 下载链接 (支持 temp.sh 或任意直链)'
+        description: 'Agent17 PC版 zip 下载链接 (支持逗号分隔多分卷 URL，支持 temp.sh 或直链)'
         required: true
         type: string
       app_name:
@@ -26,19 +26,31 @@ jobs:
     steps:
       - name: 1. Download and extract Agent17 PC zip
         env:
-          RAW_URL: ${{ inputs.game_zip_url }}
+          RAW_URLS: ${{ inputs.game_zip_url }}
         run: |
           set -euo pipefail
           WORK_DIR="$RUNNER_TEMP/work"
-          mkdir -p "$WORK_DIR/extracted"
+          mkdir -p "$WORK_DIR/extracted" "$WORK_DIR/parts"
 
-          if [[ "$RAW_URL" == *"temp.sh/"* ]]; then
-            echo "Downloading from temp.sh via POST: $RAW_URL"
-            curl -fL -X POST --retry 3 --retry-delay 5 -o "$WORK_DIR/game.zip" "$RAW_URL"
-          else
-            echo "Downloading via GET: $RAW_URL"
-            curl -fL --retry 3 --retry-delay 5 -o "$WORK_DIR/game.zip" "$RAW_URL"
-          fi
+          IFS=',' read -ra URLS <<< "$RAW_URLS"
+          IDX=0
+          for U in "${URLS[@]}"; do
+            U=$(echo "$U" | xargs)
+            [ -z "$U" ] && continue
+            IDX=$((IDX + 1))
+            OUT_PART=$(printf "%s/parts/part_%03d" "$WORK_DIR" "$IDX")
+            if [[ "$U" == *"temp.sh/"* ]]; then
+              echo "Downloading part $IDX from temp.sh via POST: $U"
+              curl -fL -X POST --retry 3 --retry-delay 5 -o "$OUT_PART" "$U"
+            else
+              echo "Downloading part $IDX via GET: $U"
+              curl -fL --retry 3 --retry-delay 5 -o "$OUT_PART" "$U"
+            fi
+            ls -lh "$OUT_PART"
+          done
+
+          cat "$WORK_DIR"/parts/part_* > "$WORK_DIR/game.zip"
+          rm -rf "$WORK_DIR/parts"
           ls -lh "$WORK_DIR/game.zip"
 
           unzip -q "$WORK_DIR/game.zip" -d "$WORK_DIR/extracted"
@@ -148,23 +160,19 @@ jobs:
           ls -lh "$IPA_FILE"
           echo "IPA_FILE=$IPA_FILE" >> "$GITHUB_ENV"
 
-      - name: 5. Upload IPA to temp.sh and GoFile
+      - name: 5. Upload IPA to GoFile
         continue-on-error: true
         run: |
           set -euo pipefail
           echo "### Agent17 iOS Unsigned IPA (Ren'Py ${RENPY_VER})" >> "$GITHUB_STEP_SUMMARY"
 
-          TEMPSH_URL=$(curl -fsS -F "file=@${IPA_FILE}" https://temp.sh/upload || true)
-          echo "temp.sh: $TEMPSH_URL"
-          if [ -n "$TEMPSH_URL" ]; then
-            echo "- **temp.sh (3天有效)**: ${TEMPSH_URL}" >> "$GITHUB_STEP_SUMMARY"
-          fi
-
           GOFILE_RESP=$(curl -fsS -X POST https://upload.gofile.io/uploadfile -F "file=@${IPA_FILE}" || true)
           echo "gofile: $GOFILE_RESP"
           GOFILE_URL=$(echo "$GOFILE_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('data',{}).get('downloadPage',''))" 2>/dev/null || true)
           if [ -n "$GOFILE_URL" ]; then
-            echo "- **GoFile**: ${GOFILE_URL}" >> "$GITHUB_STEP_SUMMARY"
+            echo "- **GoFile 下载链接**: ${GOFILE_URL}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- GoFile 未返回链接，请直接下载下方 Artifact" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: 6. Upload IPA as GitHub Artifact

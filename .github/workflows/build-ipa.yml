@@ -1,77 +1,28 @@
-name: Build Agent17 Unsigned IPA
-
+name: Build iOS runtimes
 on:
   workflow_dispatch:
     inputs:
       game_zip_url:
-        description: 'Agent17 PC版 zip 下载链接 (支持逗号分隔多分卷 URL，支持 temp.sh 或直链)'
-        required: true
-        type: string
-      app_name:
-        description: 'IPA 文件名'
-        required: true
-        default: 'Agent17-v0.26.10'
-        type: string
-      renpy_version:
-        description: 'RenPy SDK 版本 (默认 8.5.2，auto 自动检测)'
+        description: Unused
         required: false
-        default: '8.5.2'
-        type: string
-
+permissions:
+  contents: read
 jobs:
-  build-ipa:
+  runtime:
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: ['7.5.3','8.0.3','8.2.3','8.3.4','8.5.3']
     runs-on: macos-latest
-    timeout-minutes: 90
-
     steps:
-      - name: 1. Download and extract Agent17 PC zip
-        env:
-          RAW_URLS: ${{ inputs.game_zip_url }}
+      - name: Prepare placeholder
         run: |
-          set -euo pipefail
-          WORK_DIR="$RUNNER_TEMP/work"
-          mkdir -p "$WORK_DIR/extracted" "$WORK_DIR/parts"
-
-          IFS=',' read -ra URLS <<< "$RAW_URLS"
-          IDX=0
-          for U in "${URLS[@]}"; do
-            U=$(echo "$U" | xargs)
-            [ -z "$U" ] && continue
-            IDX=$((IDX + 1))
-            OUT_PART=$(printf "%s/parts/part_%03d" "$WORK_DIR" "$IDX")
-            if [[ "$U" == *"temp.sh/"* ]]; then
-              echo "Downloading part $IDX from temp.sh via POST: $U"
-              curl -fL -X POST --retry 3 --retry-delay 5 -o "$OUT_PART" "$U"
-            elif [[ "$U" == *"filebin.net/"* ]]; then
-              echo "Downloading part $IDX from filebin.net: $U"
-              curl -fL -H "Cookie: verified=2024-05-24" --retry 3 --retry-delay 5 -o "$OUT_PART" "$U"
-            else
-              echo "Downloading part $IDX via GET: $U"
-              curl -fL --retry 3 --retry-delay 5 -o "$OUT_PART" "$U"
-            fi
-            ls -lh "$OUT_PART"
-          done
-
-          cat "$WORK_DIR"/parts/part_* > "$WORK_DIR/game.zip"
-          rm -rf "$WORK_DIR/parts"
-          ls -lh "$WORK_DIR/game.zip"
-
-          unzip -q "$WORK_DIR/game.zip" -d "$WORK_DIR/extracted"
-          rm -f "$WORK_DIR/game.zip"
-
-          GAME_DIR=$(find "$WORK_DIR/extracted" -maxdepth 3 -type d -name "game" | head -n 1 | xargs dirname)
-          if [ -z "$GAME_DIR" ] || [ ! -d "$GAME_DIR/game" ]; then
-            echo "ERROR: game/ directory not found"
-            find "$WORK_DIR/extracted" -maxdepth 3
-            exit 1
-          fi
-
-          echo "GAME_DIR=$GAME_DIR" >> "$GITHUB_ENV"
-          echo "Located game root: $GAME_DIR"
-
+          mkdir -p "$RUNNER_TEMP/Runtime/game"
+          printf 'label start:\n    return\n' > "$RUNNER_TEMP/Runtime/game/script.rpy"
+          echo "GAME_DIR=$RUNNER_TEMP/Runtime" >> "$GITHUB_ENV"
       - name: 2. Download RenPy SDK and renios
         env:
-          INPUT_VER: ${{ inputs.renpy_version }}
+          INPUT_VER: ${{ matrix.sdk }}
         run: |
           set -euo pipefail
           SDK_ROOT="$RUNNER_TEMP/renpy-sdk"
@@ -110,7 +61,7 @@ jobs:
       - name: 3. Generate iOS Xcode project via RenPy CLI
         run: |
           set -euo pipefail
-          XCODE_DEST="$RUNNER_TEMP/ios-project/Agent17"
+          XCODE_DEST="$RUNNER_TEMP/ios-project/Runtime"
           mkdir -p "$RUNNER_TEMP/ios-project"
           rm -rf "$XCODE_DEST"
 
@@ -123,7 +74,7 @@ jobs:
 
       - name: 4. Build unsigned .app and package .ipa
         env:
-          APP_NAME: ${{ inputs.app_name }}
+          APP_NAME: ${{ matrix.sdk }}
         run: |
           set -euo pipefail
           XCODEPROJ=$(find "$XCODE_DEST" -maxdepth 2 -name "*.xcodeproj" | head -n 1)
@@ -166,24 +117,8 @@ jobs:
           ls -lh "$IPA_FILE"
           echo "IPA_FILE=$IPA_FILE" >> "$GITHUB_ENV"
 
-      - name: 5. Upload IPA to GoFile
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          echo "### Agent17 iOS Unsigned IPA (Ren'Py ${RENPY_VER})" >> "$GITHUB_STEP_SUMMARY"
-
-          GOFILE_RESP=$(curl -fsS -X POST https://upload.gofile.io/uploadfile -F "file=@${IPA_FILE}" || true)
-          echo "gofile: $GOFILE_RESP"
-          GOFILE_URL=$(echo "$GOFILE_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('data',{}).get('downloadPage',''))" 2>/dev/null || true)
-          if [ -n "$GOFILE_URL" ]; then
-            echo "- **GoFile 下载链接**: ${GOFILE_URL}" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "- GoFile 未返回链接，请直接下载下方 Artifact" >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - name: 6. Upload IPA as GitHub Artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.app_name }}-unsigned-ipa
+          name: runtime-${{ matrix.sdk }}
           path: ${{ env.IPA_FILE }}
           retention-days: 3

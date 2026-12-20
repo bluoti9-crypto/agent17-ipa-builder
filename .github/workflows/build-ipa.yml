@@ -94,10 +94,12 @@ jobs:
           unzip -q "$RUNNER_TEMP/sdk.zip" -d "$SDK_ROOT"
           rm -f "$RUNNER_TEMP/sdk.zip"
 
-          SDK_DIR=$(find "$SDK_ROOT" -maxdepth 1 -type d -name "renpy-*" | head -n 1)
+          SDK_DIR=$(find "$SDK_ROOT" -mindepth 1 -maxdepth 1 -type d -name "renpy-*" | head -n 1)
+          echo "SDK_DIR resolved to: $SDK_DIR"
           curl -fL --retry 3 -o "$RUNNER_TEMP/renios.zip" "$RENIOS_URL"
           unzip -q -o "$RUNNER_TEMP/renios.zip" -d "$SDK_DIR"
           rm -f "$RUNNER_TEMP/renios.zip"
+          ls -la "$SDK_DIR"
 
           # Remove desktop-only runtimes from game root to avoid bloating IPA
           rm -rf "$GAME_DIR/lib" "$GAME_DIR/renpy" "$GAME_DIR"/*.exe "$GAME_DIR"/*.sh "$GAME_DIR"/*.app || true
@@ -108,8 +110,9 @@ jobs:
       - name: 3. Generate iOS Xcode project via RenPy CLI
         run: |
           set -euo pipefail
-          XCODE_DEST="$RUNNER_TEMP/ios-project"
-          mkdir -p "$XCODE_DEST"
+          XCODE_DEST="$RUNNER_TEMP/ios-project/Agent17"
+          mkdir -p "$RUNNER_TEMP/ios-project"
+          rm -rf "$XCODE_DEST"
 
           cd "$SDK_DIR"
           chmod +x ./renpy.sh

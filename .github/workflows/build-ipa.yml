@@ -1,0 +1,175 @@
+name: Build Agent17 Unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      game_zip_url:
+        description: 'Agent17 PC版 zip 下载链接 (支持 temp.sh 或任意直链)'
+        required: true
+        type: string
+      app_name:
+        description: 'IPA 文件名'
+        required: true
+        default: 'Agent17-v0.26.10'
+        type: string
+      renpy_version:
+        description: 'RenPy SDK 版本 (默认 8.5.2，auto 自动检测)'
+        required: false
+        default: '8.5.2'
+        type: string
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: 1. Download and extract Agent17 PC zip
+        env:
+          RAW_URL: ${{ inputs.game_zip_url }}
+        run: |
+          set -euo pipefail
+          WORK_DIR="$RUNNER_TEMP/work"
+          mkdir -p "$WORK_DIR/extracted"
+
+          if [[ "$RAW_URL" == *"temp.sh/"* ]]; then
+            echo "Downloading from temp.sh via POST: $RAW_URL"
+            curl -fL -X POST --retry 3 --retry-delay 5 -o "$WORK_DIR/game.zip" "$RAW_URL"
+          else
+            echo "Downloading via GET: $RAW_URL"
+            curl -fL --retry 3 --retry-delay 5 -o "$WORK_DIR/game.zip" "$RAW_URL"
+          fi
+          ls -lh "$WORK_DIR/game.zip"
+
+          unzip -q "$WORK_DIR/game.zip" -d "$WORK_DIR/extracted"
+          rm -f "$WORK_DIR/game.zip"
+
+          GAME_DIR=$(find "$WORK_DIR/extracted" -maxdepth 3 -type d -name "game" | head -n 1 | xargs dirname)
+          if [ -z "$GAME_DIR" ] || [ ! -d "$GAME_DIR/game" ]; then
+            echo "ERROR: game/ directory not found"
+            find "$WORK_DIR/extracted" -maxdepth 3
+            exit 1
+          fi
+
+          echo "GAME_DIR=$GAME_DIR" >> "$GITHUB_ENV"
+          echo "Located game root: $GAME_DIR"
+
+      - name: 2. Download RenPy SDK and renios
+        env:
+          INPUT_VER: ${{ inputs.renpy_version }}
+        run: |
+          set -euo pipefail
+          SDK_ROOT="$RUNNER_TEMP/renpy-sdk"
+          mkdir -p "$SDK_ROOT"
+
+          RENPY_VER="$INPUT_VER"
+          if [ "$RENPY_VER" = "auto" ] || [ -z "$RENPY_VER" ]; then
+            if [ -f "$GAME_DIR/renpy/vc_version.py" ]; then
+              RENPY_VER=$(python3 -c 'import re,os; t=open(os.environ["GAME_DIR"]+"/renpy/vc_version.py",encoding="utf-8",errors="ignore").read(); m=re.search(r"version\s*=\s*[\x27\"](\d+\.\d+\.\d+)",t); print(m.group(1) if m else "8.5.2")')
+            else
+              RENPY_VER="8.5.2"
+            fi
+          fi
+          echo "Using Ren'Py version: $RENPY_VER"
+
+          SDK_URL="https://www.renpy.org/dl/${RENPY_VER}/renpy-${RENPY_VER}-sdk.zip"
+          RENIOS_URL="https://www.renpy.org/dl/${RENPY_VER}/renpy-${RENPY_VER}-renios.zip"
+
+          curl -fL --retry 3 -o "$RUNNER_TEMP/sdk.zip" "$SDK_URL"
+          unzip -q "$RUNNER_TEMP/sdk.zip" -d "$SDK_ROOT"
+          rm -f "$RUNNER_TEMP/sdk.zip"
+
+          SDK_DIR=$(find "$SDK_ROOT" -maxdepth 1 -type d -name "renpy-*" | head -n 1)
+          curl -fL --retry 3 -o "$RUNNER_TEMP/renios.zip" "$RENIOS_URL"
+          unzip -q -o "$RUNNER_TEMP/renios.zip" -d "$SDK_DIR"
+          rm -f "$RUNNER_TEMP/renios.zip"
+
+          # Remove desktop-only runtimes from game root to avoid bloating IPA
+          rm -rf "$GAME_DIR/lib" "$GAME_DIR/renpy" "$GAME_DIR"/*.exe "$GAME_DIR"/*.sh "$GAME_DIR"/*.app || true
+
+          echo "SDK_DIR=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "RENPY_VER=$RENPY_VER" >> "$GITHUB_ENV"
+
+      - name: 3. Generate iOS Xcode project via RenPy CLI
+        run: |
+          set -euo pipefail
+          XCODE_DEST="$RUNNER_TEMP/ios-project"
+          mkdir -p "$XCODE_DEST"
+
+          cd "$SDK_DIR"
+          chmod +x ./renpy.sh
+          SDL_VIDEODRIVER=dummy ./renpy.sh launcher ios_create "$GAME_DIR" "$XCODE_DEST"
+
+          echo "XCODE_DEST=$XCODE_DEST" >> "$GITHUB_ENV"
+          find "$XCODE_DEST" -maxdepth 2
+
+      - name: 4. Build unsigned .app and package .ipa
+        env:
+          APP_NAME: ${{ inputs.app_name }}
+        run: |
+          set -euo pipefail
+          XCODEPROJ=$(find "$XCODE_DEST" -maxdepth 2 -name "*.xcodeproj" | head -n 1)
+          if [ -z "$XCODEPROJ" ]; then
+            echo "ERROR: .xcodeproj not found"
+            exit 1
+          fi
+
+          xcodebuild -list -project "$XCODEPROJ"
+          SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{flag=1; next} flag && NF {print $1; exit}')
+          echo "Building project=$XCODEPROJ scheme=$SCHEME"
+
+          DERIVED="$RUNNER_TEMP/derived"
+          xcodebuild \
+            -project "$XCODEPROJ" \
+            -scheme "$SCHEME" \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath "$DERIVED" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+
+          APP_PATH=$(find "$DERIVED/Build/Products/Release-iphoneos" -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: .app product not found"
+            find "$DERIVED" -maxdepth 4
+            exit 1
+          fi
+
+          OUT_DIR="$RUNNER_TEMP/ipa-out"
+          mkdir -p "$OUT_DIR/Payload"
+          cp -R "$APP_PATH" "$OUT_DIR/Payload/"
+
+          IPA_FILE="$OUT_DIR/${APP_NAME}-unsigned.ipa"
+          cd "$OUT_DIR"
+          zip -qry -0 "$IPA_FILE" Payload
+          ls -lh "$IPA_FILE"
+          echo "IPA_FILE=$IPA_FILE" >> "$GITHUB_ENV"
+
+      - name: 5. Upload IPA to temp.sh and GoFile
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          echo "### Agent17 iOS Unsigned IPA (Ren'Py ${RENPY_VER})" >> "$GITHUB_STEP_SUMMARY"
+
+          TEMPSH_URL=$(curl -fsS -F "file=@${IPA_FILE}" https://temp.sh/upload || true)
+          echo "temp.sh: $TEMPSH_URL"
+          if [ -n "$TEMPSH_URL" ]; then
+            echo "- **temp.sh (3天有效)**: ${TEMPSH_URL}" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          GOFILE_RESP=$(curl -fsS -X POST https://upload.gofile.io/uploadfile -F "file=@${IPA_FILE}" || true)
+          echo "gofile: $GOFILE_RESP"
+          GOFILE_URL=$(echo "$GOFILE_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('data',{}).get('downloadPage',''))" 2>/dev/null || true)
+          if [ -n "$GOFILE_URL" ]; then
+            echo "- **GoFile**: ${GOFILE_URL}" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: 6. Upload IPA as GitHub Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.app_name }}-unsigned-ipa
+          path: ${{ env.IPA_FILE }}
+          retention-days: 3

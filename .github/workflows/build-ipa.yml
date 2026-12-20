@@ -18,7 +18,7 @@ jobs:
       - name: Prepare placeholder
         run: |
           mkdir -p "$RUNNER_TEMP/Runtime/game"
-          printf 'label start:\n    return\n' > "$RUNNER_TEMP/Runtime/game/script.rpy"
+          printf 'define config.name = "Runtime"\ndefine config.version = "1.0"\ndefine build.name = "Runtime"\nlabel start:\n    return\n' > "$RUNNER_TEMP/Runtime/game/script.rpy"
           echo "GAME_DIR=$RUNNER_TEMP/Runtime" >> "$GITHUB_ENV"
       - name: 2. Download RenPy SDK and renios
         env:

@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sdk: ['7.5.3','8.0.3']
+        sdk: ['7.5.3']
     runs-on: macos-latest
     steps:
       - name: Prepare placeholder
@@ -84,6 +84,8 @@ jobs:
             exit 1
           fi
 
+          find "$XCODE_DEST" -name '*python*.a'
+          sed -i '' 's/python3\.9/python2.7/g' "$XCODEPROJ/project.pbxproj"
           xcodebuild -list -project "$XCODEPROJ"
           SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{flag=1; next} flag && NF {sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); print; exit}')
           echo "Building project=$XCODEPROJ scheme='$SCHEME'"

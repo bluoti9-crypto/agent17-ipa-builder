@@ -42,6 +42,9 @@ jobs:
             if [[ "$U" == *"temp.sh/"* ]]; then
               echo "Downloading part $IDX from temp.sh via POST: $U"
               curl -fL -X POST --retry 3 --retry-delay 5 -o "$OUT_PART" "$U"
+            elif [[ "$U" == *"filebin.net/"* ]]; then
+              echo "Downloading part $IDX from filebin.net: $U"
+              curl -fL -H "Cookie: verified=2024-05-24" --retry 3 --retry-delay 5 -o "$OUT_PART" "$U"
             else
               echo "Downloading part $IDX via GET: $U"
               curl -fL --retry 3 --retry-delay 5 -o "$OUT_PART" "$U"

@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sdk: ['7.5.3','8.0.3','8.2.3','8.3.4','8.5.3']
+        sdk: ['7.5.3','8.0.3']
     runs-on: macos-latest
     steps:
       - name: Prepare placeholder
@@ -50,7 +50,8 @@ jobs:
           curl -fL --retry 3 -o "$RUNNER_TEMP/renios.zip" "$RENIOS_URL"
           unzip -q -o "$RUNNER_TEMP/renios.zip" -d "$SDK_DIR"
           rm -f "$RUNNER_TEMP/renios.zip"
-          ls -la "$SDK_DIR"
+          curl -fL --retry 2 -o "$RUNNER_TEMP/rapt.zip" "https://www.renpy.org/dl/$RENPY_VER/renpy-$RENPY_VER-rapt.zip"
+          unzip -qo "$RUNNER_TEMP/rapt.zip" -d "$SDK_DIR"
 
           # Remove desktop-only runtimes from game root to avoid bloating IPA
           rm -rf "$GAME_DIR/lib" "$GAME_DIR/renpy" "$GAME_DIR"/*.exe "$GAME_DIR"/*.sh "$GAME_DIR"/*.app || true
